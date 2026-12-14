@@ -1,6 +1,6 @@
 # NSCC practice booking — backend setup
 
-The booking page (`nscc.html`) is static. Lane availability, bookings and email
+The booking pages (`nscc.html`, `trials.html`) are static; each sets its dates and event id with `data-start`, `data-end` and `data-event` on the form, matching `EVENTS` in `Code.gs`. Lane availability, bookings and email
 notifications are handled by a small Google Apps Script web app attached to a Google
 Sheet. It is free, runs on the range's Google account, and the Sheet doubles as the
 bookings register.

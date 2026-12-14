@@ -1,5 +1,5 @@
 /**
- * NSCC practice-slot booking backend — Google Apps Script web app.
+ * Practice-slot booking backend (NSCC and Trials pages) — Google Apps Script web app.
  *
  * Bind this script to a Google Sheet (Extensions → Apps Script), set the
  * NOTIFY_EMAIL script property, and deploy as a web app. See README.md.
@@ -7,15 +7,16 @@
  *   GET  ?action=slots   → { ok, full: [...], some: [...],
  *                            taken: { "2026-12-17|14-16": [1, 3], ... } }   (lane numbers in use)
  *   POST (JSON as text/plain) { date, session, lane, name, phone, email,
- *        team?, website? }          — lane is the lane the shooter picked (1..LANES)
+ *        team?, event?, website? }  — lane is the lane the shooter picked (1..LANES);
+ *                                      event is a key of EVENTS (default 'nscc')
  *                        → { ok, lane, ref }  |  { ok:false, error, message }
  *
- * Keep CONFIG in step with the CONFIG block at the top of js/nscc-booking.js.
+ * Keep CONFIG in step with the CONFIG block at the top of js/nscc-booking.js,
+ * and EVENTS in step with data-start / data-end on each booking page's form.
+ * All events share the same lanes, so a lane booked for one is taken for all.
  */
 
 var CONFIG = {
-  START: '2026-11-20',          // first bookable day (inclusive)
-  END: '2027-01-04',            // last bookable day (inclusive)
   SESSIONS: {                   // id → [start hour, label]
     '08-10': [8,  '8 – 10 AM'],
     '10-12': [10, '10 AM – 12 PM'],
@@ -32,6 +33,18 @@ var CONFIG = {
   TZ: 'Asia/Kolkata',
   SHEET: 'Bookings'
 };
+
+// Booking windows per event page (inclusive). The event label goes in the Notes column.
+var EVENTS = {
+  nscc:   { label: 'NSCC',         start: '2026-11-20', end: '2027-01-04', prefix: 'NSCC', page: 'nscc',
+            range: '20 November 2026 and 4 January 2027' },
+  trials: { label: 'Trials 1 & 2', start: '2027-01-01', end: '2027-02-05', prefix: 'TRL',  page: 'trials',
+            range: '1 January and 5 February 2027' }
+};
+function event_(d) {
+  var id = d && typeof d.event === 'string' ? d.event : '';
+  return Object.prototype.hasOwnProperty.call(EVENTS, id) ? EVENTS[id] : EVENTS.nscc;
+}
 
 var HEADERS = ['Ref', 'Booked at (IST)', 'Date', 'Session', 'Lane', 'Discipline',
                'Name', 'Phone', 'Email', 'Team / State', 'Notes', 'Status', 'Payment'];
@@ -101,7 +114,7 @@ function doPost(e) {
     }
 
     booking = {
-      ref: 'NSCC-' + Utilities.getUuid().replace(/-/g, '').slice(0, 6).toUpperCase(),
+      ref: event_(data).prefix + '-' + Utilities.getUuid().replace(/-/g, '').slice(0, 6).toUpperCase(),
       bookedAt: Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd HH:mm'),
       date: data.date,
       session: data.session,
@@ -111,7 +124,8 @@ function doPost(e) {
       phone: clip_(data.phone, 20),
       email: clip_(data.email, 120),
       team: clip_(data.team, 80),
-      notes: clip_(data.notes, 500)
+      notes: event_(data).label,
+      event: event_(data)
     };
 
     var row = [booking.ref, booking.bookedAt, booking.date, booking.session,
@@ -132,8 +146,9 @@ function doPost(e) {
 /* --------------------------------------------------------------- helpers */
 
 function validate_(d) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') || d.date < CONFIG.START || d.date > CONFIG.END) {
-    return 'Please choose a date between 20 November and 4 January.';
+  var ev = event_(d);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') || d.date < ev.start || d.date > ev.end) {
+    return 'Please choose a date between ' + ev.range + '.';
   }
   var s = CONFIG.SESSIONS[d.session];
   if (!s) return 'Please choose a session.';
@@ -210,7 +225,7 @@ function notify_(b) {
   var label = CONFIG.SESSIONS[b.session][1];
   var when = Utilities.formatDate(new Date(b.date + 'T12:00:00+05:30'), CONFIG.TZ, 'EEE d MMM yyyy');
   var lines = [
-    'New NSCC practice booking',
+    'New ' + b.event.label + ' practice booking',
     '',
     'Ref:        ' + b.ref,
     'Date:       ' + when,
@@ -221,7 +236,7 @@ function notify_(b) {
     'Phone:      ' + b.phone,
     'Email:      ' + (b.email || '-'),
     'Team/State: ' + (b.team || '-'),
-    'Notes:      ' + (b.notes || '-'),
+    'Event:      ' + b.event.label,
     '',
     'Fee:        ' + CONFIG.FEE + ' — the shooter has been sent to WhatsApp to ask for the payment QR.',
     'Payment:    Pending — reply on WhatsApp with the QR (ask them to put ' + b.ref + ' in the note),',
@@ -235,15 +250,15 @@ function notify_(b) {
     if (to) {
       var opts = {};
       if (b.email) opts.replyTo = b.email;
-      MailApp.sendEmail(to, 'NSCC practice: ' + when + ', ' + label + ' — Lane ' + b.lane,
+      MailApp.sendEmail(to, b.event.label + ' practice: ' + when + ', ' + label + ' — Lane ' + b.lane,
                         lines.join('\n'), opts);
     } else {
       console.error('NOTIFY_EMAIL script property is not set; no notification sent for ' + b.ref);
     }
     if (b.email) {
-      MailApp.sendEmail(b.email, 'Your practice lane is booked — ' + when + ', ' + label,
+      MailApp.sendEmail(b.email, 'Your ' + b.event.label + ' practice lane is booked — ' + when + ', ' + label,
         ['Hi ' + b.name + ',', '',
-         'Your practice lane at Bhopal Shooting Range Academy is booked.', '',
+         'Your ' + b.event.label + ' practice lane at Bhopal Shooting Range Academy is booked.', '',
          'Date:       ' + when,
          'Session:    ' + label,
          'Lane:       ' + b.lane,
@@ -252,7 +267,7 @@ function notify_(b) {
          'We will send you the payment QR on WhatsApp. If WhatsApp did not open after booking,',
          'message +91 78691 39088 with your reference and we will send it there.', '',
          'Please bring your own air pistol / air rifle, pellets and shooting equipment.',
-         'Range rules: https://bhopalshooting.com/nscc#rules', '',
+         'Range rules: https://bhopalshooting.com/' + b.event.page + '#rules', '',
          'Rescheduling requests: call or WhatsApp +91 78691 39088 and quote your reference.',
          'Bookings cannot be cancelled, and the practice fee is not refundable.', '',
          'Bhopal Shooting Range Academy — Aim · Focus · Achieve'].join('\n'),

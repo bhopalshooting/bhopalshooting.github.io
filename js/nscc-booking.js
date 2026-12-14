@@ -1,6 +1,8 @@
-/* NSCC practice-slot booking.
+/* Practice-slot booking (NSCC and Trials pages share this script).
    Availability and bookings live in a Google Apps Script web app
    (see booking-backend/). Its URL goes in data-endpoint on #nscc-form.
+   Per-page settings on #nscc-form: data-start, data-end (YYYY-MM-DD),
+   data-event (id sent to the backend) and data-event-label (shown to people).
    Keep CONFIG in step with booking-backend/Code.gs.                    */
 (function () {
   'use strict';
@@ -30,6 +32,12 @@
 
   var form = document.getElementById('nscc-form');
   if (!form) return;
+
+  // Each event page sets its own booking window; lanes are shared across events.
+  var EVENT = form.getAttribute('data-event') || 'nscc';
+  var EVENT_LABEL = form.getAttribute('data-event-label') || 'NSCC';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(form.getAttribute('data-start') || '')) CONFIG.START = form.getAttribute('data-start');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(form.getAttribute('data-end') || '')) CONFIG.END = form.getAttribute('data-end');
 
   var endpoint = (form.getAttribute('data-endpoint') || '').trim();
   // Local testing only: ?api=local (or ?api=<url>) on localhost points at
@@ -273,6 +281,7 @@
       phone: String(d.get('phone') || '').trim(),
       email: String(d.get('email') || '').trim(),
       team: String(d.get('team') || '').trim(),
+      event: EVENT,
       website: String(d.get('website') || '')
     };
   }
@@ -291,7 +300,7 @@
 
   // The page leaves for WhatsApp right after booking; remember the booking for this
   // browser session so coming back shows the confirmation, not an empty form.
-  var LAST_KEY = 'nscc-last-booking';
+  var LAST_KEY = EVENT === 'nscc' ? 'nscc-last-booking' : EVENT + '-last-booking';
   function rememberBooking(b, res) {
     try { sessionStorage.setItem(LAST_KEY, JSON.stringify({ b: b, res: res, t: Date.now() })); } catch (err) { /* private mode etc. */ }
   }
@@ -329,7 +338,7 @@
   // payment QR on WhatsApp instead. The booking is already in the Sheet.
   function bookingWhatsApp(b, res) {
     var s = findSession(b.session);
-    var text = ['NSCC practice booking',
+    var text = [EVENT_LABEL + ' practice booking',
       'Reference: ' + res.ref,
       'Date: ' + prettyDate(b.date),
       'Session: ' + s.label,
@@ -355,7 +364,7 @@
     // Not wired to the backend yet: hand the booking over on WhatsApp instead.
     if (!endpoint) {
       var s = findSession(b.session);
-      var text = ['NSCC practice slot request',
+      var text = [EVENT_LABEL + ' practice slot request',
         'Date: ' + prettyDate(b.date), 'Session: ' + s.label, 'Lane: ' + b.lane,
         'Name: ' + b.name, 'Phone: ' + b.phone, 'Email: ' + (b.email || '-'),
         'Team/State: ' + (b.team || '-'),
